@@ -50,3 +50,6 @@
     name: "{{ item }}"
     state: present
   loop: "{{ system_install_packages }}"
+
+- name: Check whether a reboot is pending
+  import_tasks: reboot-check.yml

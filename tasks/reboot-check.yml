@@ -1,0 +1,49 @@
+---
+# Report whether the host needs a reboot. Never reboots: production reboots
+# are the operator's call. The tasks are read-only, so they also run under
+# --check, where they report the host's current state.
+#
+# Two signals:
+# - The running kernel differs from the newest installed kernel of the same
+#   flavour (cloud-amd64, generic, rpi-v8). Debian does not create
+#   /var/run/reboot-required for kernel updates, so this is the main check.
+# - /var/run/reboot-required exists (Ubuntu, and Debian hosts with
+#   update-notifier or unattended-upgrades).
+
+- name: Read running kernel
+  command: uname -r
+  register: update_system_linux_running_kernel
+  changed_when: false
+  check_mode: false
+
+- name: Find newest installed kernel of the same flavour
+  vars:
+    kernel_flavour: "{{ update_system_linux_running_kernel.stdout | regex_search('-([a-z][a-z0-9-]*)$', '\\1') | first | default('') }}"
+  shell: "ls -1 /boot/vmlinuz-*{{ kernel_flavour | quote }} 2>/dev/null | sort -V | tail -1"
+  register: update_system_linux_newest_kernel
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check for reboot-required file
+  stat:
+    path: /var/run/reboot-required
+  register: update_system_linux_reboot_file
+
+- name: Decide whether a reboot is needed
+  vars:
+    newest_kernel: "{{ update_system_linux_newest_kernel.stdout | basename | regex_replace('^vmlinuz-', '') }}"
+  set_fact:
+    update_system_linux_newest_kernel_version: "{{ newest_kernel }}"
+    update_system_linux_reboot_required: >-
+      {{ (newest_kernel | length > 0 and newest_kernel != update_system_linux_running_kernel.stdout)
+         or update_system_linux_reboot_file.stat.exists }}
+
+- name: Warn that a reboot is pending
+  debug:
+    msg: >-
+      Reboot pending on {{ inventory_hostname }}. Running kernel
+      {{ update_system_linux_running_kernel.stdout }}, newest installed
+      {{ update_system_linux_newest_kernel_version | default('unknown', true) }},
+      reboot-required file {{ 'present' if update_system_linux_reboot_file.stat.exists else 'absent' }}.
+  when: update_system_linux_reboot_required | bool
